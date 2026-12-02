@@ -135,7 +135,12 @@ html.cgut-hide-usage-limit-banner div:has(> .contents:only-child > .cgut-usage-l
   color: var(--cgut-text);
 }
 
-/* Match the native Projects/Recents section inset and 36px browser toggle. */
+/* Scheduled's native section list already supplies its horizontal row padding. */
+.cgut-sidebar.cgut-sidebar-inset-parent {
+  --cgut-sidebar-inset: var(--padding-row-cell-x, 10px);
+}
+
+/* Match the native section inset and 36px browser toggle. */
 .cgut-sidebar-header {
   display: flex;
   align-items: center;

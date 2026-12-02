@@ -50,7 +50,12 @@
     modeToggle: '[role="group"][aria-label="Composer mode"]',
     surfaceToggle: 'button[aria-label="Select chat surface"]',
     activeRailDestination: '[data-app-navigation-rail] [data-sidebar-destination][aria-current="page"]',
-    usageRailDestinations: '[data-sidebar-destination="builtin:home"], [data-sidebar-destination="builtin:codex"]',
+    chatRailDestinations: '[data-sidebar-destination="builtin:home"], [data-sidebar-destination="builtin:codex"]',
+    scheduledRailDestination: '[data-sidebar-destination="builtin:automations"]',
+    scheduledSidebar: 'nav[aria-label="Scheduled task folders"]',
+    sidebarHeader: '[class~="pb-(--sidebar-scroll-header-spacing)"]',
+    scheduledScroll: '.overflow-y-auto',
+    scheduledSections: '.flex.flex-col.gap-4.px-row-x',
     sidebarShell: '[data-sidebar-navigation-root], [data-slate-sidebar-content]',
     sidebarInactive: '[data-sidebar-collapsed], [data-app-navigation-rail]',
     sidebarScroll: '[data-app-action-sidebar-scroll]',
@@ -71,6 +76,9 @@
 
   const SIDEBAR_ANCHORS = [
     SELECTORS.activeRailDestination, SELECTORS.sidebarShell, SELECTORS.sidebarScroll, SELECTORS.sidebarSections,
+    SELECTORS.scheduledSidebar,
+    ...[SELECTORS.sidebarHeader, SELECTORS.scheduledScroll, SELECTORS.scheduledSections]
+      .map((selector) => `${SELECTORS.scheduledSidebar} ${selector}`),
     ...SELECTORS.legacySidebar.map(({ selector }) => selector),
   ].join(', ');
 
@@ -456,7 +464,7 @@
       sidebar.resets.body.append(panel.resetList, panel.resetStatus);
       setSectionCollapsed(sidebar.resets, state.resetsCollapsed);
     } else {
-      panel.resets.classList.remove('cgut-root', 'cgut-sidebar', 'cgut-sidebar-section', 'cgut-collapsed');
+      panel.resets.classList.remove('cgut-root', 'cgut-sidebar', 'cgut-sidebar-section', 'cgut-collapsed', 'cgut-sidebar-inset-parent');
       panel.resets.replaceChildren(panel.resetHeading, panel.resetList);
       panel.root.insertBefore(panel.resets, panel.note);
       panel.root.insertBefore(panel.resetStatus, panel.note);
@@ -566,11 +574,30 @@
     return !node.closest(SELECTORS.sidebarInactive) && isVisible(node);
   }
 
-  function isUsageDestination() {
+  function usageDestination() {
     const destination = lastVisible(SELECTORS.activeRailDestination);
-    if (destination) return destination.matches(SELECTORS.usageRailDestinations);
+    if (destination) {
+      if (destination.matches(SELECTORS.scheduledRailDestination)) return 'scheduled';
+      return destination.matches(SELECTORS.chatRailDestinations) ? 'chat' : null;
+    }
     // A direct link can load the feature view before the app has marked the active rail tab.
-    return !/^\/(?:space|spaces|scheduled|plugins|skills)(?:\/|$)/.test(location.pathname);
+    if (/^\/scheduled(?:\/|$)/.test(location.pathname)) return 'scheduled';
+    return /^\/(?:space|spaces|plugins|skills)(?:\/|$)/.test(location.pathname) ? null : 'chat';
+  }
+
+  function findScheduledAnchor(root) {
+    // New task is in the fixed header. The following scroll area holds a padded native
+    // flex column for the Active, Paused and Completed task sections (even when empty).
+    const headers = Array.from(root.querySelectorAll(SELECTORS.scheduledSidebar))
+      .flatMap((nav) => Array.from(nav.querySelectorAll(SELECTORS.sidebarHeader)));
+    for (const header of headers.reverse()) {
+      const scroll = header.nextElementSibling;
+      if (!isSidebarVisible(header) || !scroll?.matches(SELECTORS.scheduledScroll) || !isSidebarVisible(scroll)) continue;
+      const layout = Array.from(scroll.children)
+        .find((node) => node.matches(SELECTORS.scheduledSections) && isSidebarVisible(node));
+      if (layout) return { node: layout, mode: 'prepend', insetByParent: true };
+    }
+    return null;
   }
 
   function findScrollAnchor(scroll) {
@@ -589,13 +616,16 @@
     return { node: section, mode: 'before' };
   }
 
-  function findSidebarAnchor() {
+  function findSidebarAnchor(destination = usageDestination()) {
+    if (!destination) return null;
     const shells = Array.from(document.querySelectorAll(SELECTORS.sidebarShell));
     const shell = shells.findLast(isSidebarVisible);
     if (shells.length && !shell) return null;
 
-    // Home and Codex share a conversations scroller. Other destinations can retain it offscreen.
     const root = shell || document;
+    if (destination === 'scheduled') return findScheduledAnchor(root);
+
+    // Home and Codex share a conversations scroller. Other destinations can retain it offscreen.
     const scroll = Array.from(root.querySelectorAll(SELECTORS.sidebarScroll)).findLast(isSidebarVisible);
     if (scroll) return findScrollAnchor(scroll);
 
@@ -810,21 +840,25 @@
     sidebar.resets?.root.remove();
   }
 
-  function mountSidebar() {
-    const target = findSidebarAnchor();
+  function mountSidebar(destination) {
+    const target = findSidebarAnchor(destination);
     if (!target) {
       removeSidebar();
       return;
     }
     const { usage, resets } = sidebar;
-    const { node, mode } = target;
+    const { node, mode, insetByParent = false } = target;
+    usage.root.classList.toggle('cgut-sidebar-inset-parent', insetByParent);
+    resets?.root.classList.toggle('cgut-sidebar-inset-parent', insetByParent);
     // Each dropdown must occupy its own slot in the native sidebar layout, so ChatGPT supplies
-    // the same spacing as between Projects and Recents, even when either dropdown is collapsed.
+    // the same spacing as between its own sections, even when either dropdown is collapsed.
     const parent = mode === 'before' ? node.parentElement : node;
     let before = null;
     if (mode === 'afterFirstChild') {
       const children = Array.from(node.children).filter((child) => child !== usage.root && child !== resets?.root);
       before = children[0]?.matches(SELECTORS.sidebarSections) ? children[0] : children[1] ?? null;
+    } else if (mode === 'prepend') {
+      before = Array.from(node.children).find((child) => child !== usage.root && child !== resets?.root) ?? null;
     } else if (mode === 'before') {
       before = node;
     }
@@ -838,16 +872,19 @@
   function ensureMounted() {
     if (!alive()) return teardown();
     markUsageNotices();
-    if (!isUsageDestination()) {
+    const destination = usageDestination();
+    if (destination !== 'chat') {
       if (state.barOpen || bar.root.isConnected) dropBar();
-      removeSidebar();
+      // Scheduled has no chat composer; only show its sidebar section.
+      if (destination === 'scheduled') mountSidebar(destination);
+      else removeSidebar();
       return;
     }
     // The mode first, so the bar opens or closes in the same frame as a Chat/Work switch.
     const input = findComposerInput();
     updateMode(input);
     const barMounted = mountBar(input);
-    mountSidebar();
+    mountSidebar(destination);
 
     updateStreaming(input);
 

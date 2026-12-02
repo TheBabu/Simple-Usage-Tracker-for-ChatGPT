@@ -12,7 +12,7 @@ See your ChatGPT usage limits, credits and available manual resets without leavi
 - Show usage as used or left: switch between them under "Options" in the
   toolbar popup
 - Hide ChatGPT's usage limit reached banner: turn it on or off under "Options" in the toolbar popup
-- A collapsible Usage section in the Home and Codex sidebars, with available resets below a divider.
+- A collapsible Usage section in the Home, Codex and Scheduled sidebars, with available resets below a divider.
 - Available manual resets with expiration dates and a confirmation before use (hidden when none are available)
 - Your credit balance, and how many credits a message used when it was paid for with credits
 - Updates on its own as you chat

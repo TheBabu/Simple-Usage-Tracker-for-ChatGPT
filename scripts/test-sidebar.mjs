@@ -5,6 +5,11 @@ import { loadTracker } from './helpers/tracker.mjs';
 
 const shellMarker = '[data-sidebar-navigation-root]';
 const scrollMarker = '[data-app-action-sidebar-scroll]';
+const scheduledNavMarker = 'nav[aria-label="Scheduled task folders"]';
+const scheduledHeaderMarker = '[class~="pb-(--sidebar-scroll-header-spacing)"]';
+const scheduledScrollMarker = '.overflow-y-auto';
+const scheduledLayoutMarker = '.flex.flex-col.gap-4.px-row-x';
+const insetParentClass = 'cgut-sidebar-inset-parent';
 const activeRailDestination = '[data-app-navigation-rail] [data-sidebar-destination][aria-current="page"]';
 
 function element(...selectors) {
@@ -91,13 +96,13 @@ function sidebar(...pageChildren) {
     },
   };
   const ctx = vm.createContext({
-    CGUT: { ui }, document,
+    CGUT: { ui }, document, chrome: { runtime: { id: 'test' } },
     location: { pathname: '/' },
     getComputedStyle: (node) => ({ visibility: node.visibility, display: node.display, flexDirection: 'column' }),
     requestAnimationFrame: (callback) => frames.push(callback),
   });
   const bindings = loadTracker(ctx, [
-    'findSidebarAnchor', 'isUsageDestination', 'onMountMutations', 'mountSidebar', 'removeSidebar',
+    'findSidebarAnchor', 'usageDestination', 'onMountMutations', 'mountSidebar', 'removeSidebar', 'ensureMounted',
     'setSeparateResetsDropdown', 'setCollapsed', 'setResetsCollapsed', 'sidebar',
   ]);
   return { ...bindings, frames, location: ctx.location };
@@ -124,23 +129,28 @@ test('uses the active chat scroller and skips destinations that retain it offscr
   assert.equal(findSidebarAnchor().node, scroll);
 });
 
-test('only Home and Codex show usage when the active rail destination is marked', () => {
+test('only Home, Codex and Scheduled show usage when the active rail destination is marked', () => {
   for (const name of ['home', 'codex', 'space', 'customize', 'automations', 'library', 'pull-requests']) {
     const destination = element(activeRailDestination, `[data-sidebar-destination="builtin:${name}"]`);
-    const { isUsageDestination } = sidebar(destination);
-    assert.equal(isUsageDestination(), name === 'home' || name === 'codex', name);
+    const { usageDestination } = sidebar(destination);
+    const expected = name === 'home' || name === 'codex' ? 'chat' : name === 'automations' ? 'scheduled' : null;
+    assert.equal(usageDestination(), expected, name);
   }
 });
 
 test('direct links to feature tabs hide usage while the rail is loading', () => {
-  const { isUsageDestination, location } = sidebar();
-  for (const pathname of ['/space', '/spaces/one', '/scheduled', '/plugins/one', '/skills']) {
+  const { usageDestination, location } = sidebar();
+  for (const pathname of ['/space', '/spaces/one', '/plugins/one', '/skills']) {
     location.pathname = pathname;
-    assert.equal(isUsageDestination(), false, pathname);
+    assert.equal(usageDestination(), null, pathname);
   }
   for (const pathname of ['/', '/c/one', '/codex/tasks/one']) {
     location.pathname = pathname;
-    assert.equal(isUsageDestination(), true, pathname);
+    assert.equal(usageDestination(), 'chat', pathname);
+  }
+  for (const pathname of ['/scheduled', '/scheduled/one']) {
+    location.pathname = pathname;
+    assert.equal(usageDestination(), 'scheduled', pathname);
   }
 });
 
@@ -369,4 +379,104 @@ test('mounts in the native section layout when New chat is in the fixed header',
   setSeparateResetsDropdown(true);
   mountSidebar();
   assert.deepEqual(layout.children, [panel.usage.root, panel.resets.root, outerWrapper]);
+});
+
+// Scheduled uses a different scroll component from Home and Codex. Its section layout
+// is a padded flex column, following the fixed header which contains the New task action.
+function scheduledView(...sections) {
+  const nav = element(scheduledNavMarker);
+  const header = element(scheduledHeaderMarker, `${scheduledNavMarker} ${scheduledHeaderMarker}`);
+  const newTask = element();
+  const scroll = element(scheduledScrollMarker, `${scheduledNavMarker} ${scheduledScrollMarker}`);
+  const layout = element(scheduledLayoutMarker, `${scheduledNavMarker} ${scheduledLayoutMarker}`);
+  layout.display = 'flex';
+  header.append(newTask);
+  layout.append(...sections);
+  scroll.append(layout);
+  nav.append(header, scroll);
+  return { nav, header, newTask, scroll, layout };
+}
+
+test('places the same Usage panel just under New task and before Active tasks', () => {
+  const active = element();
+  const paused = element();
+  const { nav, header, newTask, scroll, layout } = scheduledView(active, paused);
+  const shell = element(shellMarker);
+  const retainedHomeScroll = element(scrollMarker);
+  shell.append(nav, retainedHomeScroll);
+  const rail = element(activeRailDestination, '[data-sidebar-destination="builtin:automations"]');
+  const { ensureMounted, mountSidebar, setSeparateResetsDropdown, setCollapsed, sidebar: view } = sidebar(rail, shell);
+  // The retained conversation scroller must not take precedence, even if it has layout.
+  ensureMounted();
+  assert.deepEqual(header.children, [newTask]);
+  assert.deepEqual(nav.children, [header, scroll]);
+  assert.deepEqual(scroll.children, [layout]);
+  assert.deepEqual(layout.children, [view.usage.root, active, paused]);
+  assert.ok(view.usage.root.classList.contains(insetParentClass));
+  assert.equal(view.panel.resets.parentElement, view.panel.root);
+  assert.deepEqual(retainedHomeScroll.children, []);
+
+  setSeparateResetsDropdown(true);
+  mountSidebar();
+  assert.deepEqual(layout.children, [view.usage.root, view.resets.root, active, paused]);
+  assert.ok(view.resets.root.classList.contains(insetParentClass));
+  setCollapsed(true);
+  mountSidebar();
+  assert.equal(view.usage.body.hidden, true);
+  const insertBefore = layout.insertBefore;
+  layout.insertBefore = () => assert.fail('Unexpected remount');
+  mountSidebar();
+  layout.insertBefore = insertBefore;
+
+  setSeparateResetsDropdown(false);
+  mountSidebar();
+  assert.deepEqual(layout.children, [view.usage.root, active, paused]);
+  assert.equal(view.panel.resets.classList.contains(insetParentClass), false);
+});
+
+test('handles Scheduled direct links, empty lists, replacements and navigation back to Home', () => {
+  const { nav, scroll, layout } = scheduledView();
+  const shell = element(shellMarker);
+  const homeScroll = element(scrollMarker);
+  const newChat = element();
+  const projects = element('[data-app-action-sidebar-section]');
+  homeScroll.append(newChat, projects);
+  shell.append(homeScroll, nav);
+  const { location, mountSidebar, sidebar: view, setSeparateResetsDropdown } = sidebar(shell);
+  setSeparateResetsDropdown(true);
+  location.pathname = '/scheduled';
+  mountSidebar();
+  assert.deepEqual(layout.children, [view.usage.root, view.resets.root]);
+
+  // The task list isn't always present while the selected destination loads.
+  layout.remove();
+  mountSidebar();
+  assert.deepEqual(homeScroll.children, [newChat, projects]);
+  assert.equal(view.usage.root.parentElement, null);
+  const replacement = element(scheduledLayoutMarker);
+  replacement.display = 'flex';
+  scroll.append(replacement);
+  mountSidebar();
+  assert.deepEqual(replacement.children, [view.usage.root, view.resets.root]);
+  nav.hasLayout = false;
+  mountSidebar();
+  assert.deepEqual(replacement.children, []);
+
+  location.pathname = '/';
+  mountSidebar();
+  assert.deepEqual(homeScroll.children, [newChat, view.usage.root, view.resets.root, projects]);
+  assert.equal(view.usage.root.classList.contains(insetParentClass), false);
+  assert.equal(view.resets.root.classList.contains(insetParentClass), false);
+  location.pathname = '/space';
+  mountSidebar();
+  assert.deepEqual(homeScroll.children, [newChat, projects]);
+});
+
+test('queues a remount when the Scheduled header, list or retained view changes visibility', () => {
+  const { nav, header, scroll, layout } = scheduledView();
+  for (const target of [nav, header, scroll, layout]) {
+    const { onMountMutations, frames } = sidebar(nav);
+    onMountMutations([{ target, attributeName: 'style' }]);
+    assert.equal(frames.length, 1);
+  }
 });
