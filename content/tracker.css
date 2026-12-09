@@ -235,17 +235,22 @@ html.cgut-hide-usage-limit-banner div:has(> .contents:only-child > .cgut-usage-l
   flex-direction: column;
 }
 
-/* Drag feedback is an outline, not a border or spacer: it must not change sidebar geometry. */
-.cgut-sidebar-header {
-  touch-action: pan-y;
+/* The unified sidebar's own section markup uses px-row-x, a flex column with gap-1,
+   a token-height heading and an inner row-cell inset. The parent provides section gaps. */
+.cgut-sidebar.cgut-sidebar-native {
+  --cgut-sidebar-inset: var(--padding-row-cell-x, var(--padding-row-x, 6px));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
-.cgut-sidebar-dragging .cgut-sidebar-header {
-  cursor: grabbing;
-  opacity: 0.65;
+
+.cgut-sidebar-native .cgut-sidebar-header {
+  min-height: var(--height-token-row, 36px);
+  padding-block: 0;
 }
-.cgut-drop-before {
-  box-shadow: 0 -2px 0 var(--cgut-accent, currentColor);
-}
-.cgut-drop-after {
-  box-shadow: 0 2px 0 var(--cgut-accent, currentColor);
+
+.cgut-sidebar-native .cgut-sidebar-body {
+  padding-block: 0;
+  min-width: 0;
 }
