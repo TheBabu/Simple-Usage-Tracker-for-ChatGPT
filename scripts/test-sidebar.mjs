@@ -96,7 +96,7 @@ function sidebar(...pageChildren) {
     },
   };
   const ctx = vm.createContext({
-    CGUT: { ui }, document, chrome: { runtime: { id: 'test' } },
+    CGUT: { ui }, document, chrome: { runtime: { id: 'test' }, storage: { local: { set() {} } } },
     location: { pathname: '/' },
     getComputedStyle: (node) => ({ visibility: node.visibility, display: node.display, flexDirection: 'column' }),
     requestAnimationFrame: (callback) => frames.push(callback),
@@ -104,6 +104,7 @@ function sidebar(...pageChildren) {
   const bindings = loadTracker(ctx, [
     'findSidebarAnchor', 'usageDestination', 'onMountMutations', 'mountSidebar', 'removeSidebar', 'ensureMounted',
     'setSeparateResetsDropdown', 'setCollapsed', 'setResetsCollapsed', 'sidebar',
+    'state', 'normalizeSidebarPosition', 'sidebarDropPosition', 'startSidebarDrag', 'onSidebarDragOver', 'onSidebarDrop',
   ]);
   return { ...bindings, frames, location: ctx.location };
 }
@@ -129,20 +130,20 @@ test('uses the active chat scroller and skips destinations that retain it offscr
   assert.equal(findSidebarAnchor().node, scroll);
 });
 
-test('only Home, Codex and Scheduled show usage when the active rail destination is marked', () => {
+test('keeps composer routing separate from sidebar visibility on every rail destination', () => {
   for (const name of ['home', 'codex', 'space', 'customize', 'automations', 'library', 'pull-requests']) {
     const destination = element(activeRailDestination, `[data-sidebar-destination="builtin:${name}"]`);
     const { usageDestination } = sidebar(destination);
-    const expected = name === 'home' || name === 'codex' ? 'chat' : name === 'automations' ? 'scheduled' : null;
+    const expected = name === 'home' || name === 'codex' ? 'chat' : name === 'automations' ? 'scheduled' : 'other';
     assert.equal(usageDestination(), expected, name);
   }
 });
 
-test('direct links to feature tabs hide usage while the rail is loading', () => {
+test('direct links to feature tabs retain sidebar usage while the rail is loading', () => {
   const { usageDestination, location } = sidebar();
   for (const pathname of ['/space', '/spaces/one', '/plugins/one', '/skills']) {
     location.pathname = pathname;
-    assert.equal(usageDestination(), null, pathname);
+    assert.equal(usageDestination(), 'other', pathname);
   }
   for (const pathname of ['/', '/c/one', '/codex/tasks/one']) {
     location.pathname = pathname;
@@ -469,7 +470,7 @@ test('handles Scheduled direct links, empty lists, replacements and navigation b
   assert.equal(view.resets.root.classList.contains(insetParentClass), false);
   location.pathname = '/space';
   mountSidebar();
-  assert.deepEqual(homeScroll.children, [newChat, projects]);
+  assert.deepEqual(homeScroll.children, [newChat, view.usage.root, view.resets.root, projects]);
 });
 
 test('queues a remount when the Scheduled header, list or retained view changes visibility', () => {
@@ -479,4 +480,87 @@ test('queues a remount when the Scheduled header, list or retained view changes 
     onMountMutations([{ target, attributeName: 'style' }]);
     assert.equal(frames.length, 1);
   }
+});
+
+
+test('keeps the same shared Usage section on all destinations and the Codex switch', () => {
+  const rail = element(activeRailDestination);
+  const shell = element(shellMarker);
+  const scroll = element(scrollMarker);
+  const projects = element('[data-app-action-sidebar-section]');
+  scroll.append(projects);
+  shell.append(scroll);
+  const { mountSidebar, location, sidebar: view } = sidebar(rail, shell);
+  for (const destination of ['home', 'codex', 'space', 'skills', 'automations', 'library', 'pull-requests']) {
+    rail.selectors = [activeRailDestination, `[data-sidebar-destination="builtin:${destination}"]`];
+    mountSidebar();
+    assert.deepEqual(scroll.children, [view.usage.root, projects], destination);
+  }
+  rail.remove();
+  for (const pathname of ['/space', '/plugins', '/scheduled', '/codex', '/']) {
+    location.pathname = pathname;
+    mountSidebar();
+    assert.deepEqual(scroll.children, [view.usage.root, projects], pathname);
+  }
+});
+
+test('moves Usage relative to native section wrappers and restores the position after replacements', () => {
+  const shell = element(shellMarker);
+  const scroll = element(scrollMarker);
+  const layout = element();
+  layout.display = 'flex';
+  const group = element();
+  const makeSection = (heading) => {
+    const wrapper = element('[data-section]');
+    const section = element('[data-app-action-sidebar-section]', '[data-app-action-sidebar-section-heading]');
+    section.setAttribute('data-app-action-sidebar-section-heading', heading);
+    section.getBoundingClientRect = () => ({ top: 100, height: 40 });
+    wrapper.append(section);
+    return { wrapper, section };
+  };
+  const projects = makeSection('Projects');
+  const recents = makeSection('Recents');
+  group.append(projects.wrapper, recents.wrapper);
+  layout.append(group);
+  scroll.append(layout);
+  shell.append(scroll);
+  const { mountSidebar, state, sidebar: view, setSeparateResetsDropdown, normalizeSidebarPosition,
+    sidebarDropPosition, startSidebarDrag, onSidebarDragOver, onSidebarDrop } = sidebar(shell);
+  mountSidebar();
+  assert.deepEqual(layout.children, [view.usage.root, group]);
+  assert.equal(view.usage.header.draggable, true);
+  const event = { target: projects.section, clientY: 135, preventDefault() {}, stopPropagation() {},
+    dataTransfer: { setData() {} } };
+  assert.equal(sidebarDropPosition(projects.section, 105).side, 'before');
+  assert.equal(sidebarDropPosition(projects.section, 135).side, 'after');
+  // A native drag alone cannot reorder Usage.
+  onSidebarDrop(event);
+  assert.equal(state.sidebarPosition, null);
+  startSidebarDrag(event);
+  onSidebarDragOver(event);
+  assert.equal(event.dataTransfer.dropEffect, 'move');
+  onSidebarDrop(event);
+  assert.equal(state.sidebarPosition.heading, 'Projects');
+  assert.equal(state.sidebarPosition.side, 'after');
+  assert.deepEqual(group.children, [projects.wrapper, view.usage.root, recents.wrapper]);
+  setSeparateResetsDropdown(true);
+  mountSidebar();
+  assert.deepEqual(group.children, [projects.wrapper, view.usage.root, view.resets.root, recents.wrapper]);
+  const insertBefore = group.insertBefore;
+  group.insertBefore = () => assert.fail('Unexpected remount');
+  mountSidebar();
+  group.insertBefore = insertBefore;
+  // Native reorder: follow the saved relative heading without moving native sections.
+  group.append(projects.wrapper);
+  mountSidebar();
+  assert.deepEqual(group.children, [recents.wrapper, projects.wrapper, view.usage.root, view.resets.root]);
+  // A removed/hidden anchor temporarily falls back to the default, then returns.
+  projects.wrapper.remove();
+  mountSidebar();
+  assert.deepEqual(layout.children, [view.usage.root, view.resets.root, group]);
+  const replacement = makeSection('Projects');
+  group.append(replacement.wrapper);
+  mountSidebar();
+  assert.deepEqual(group.children, [recents.wrapper, replacement.wrapper, view.usage.root, view.resets.root]);
+  assert.equal(normalizeSidebarPosition({ heading: 'Projects', side: 'invalid' }), null);
 });
