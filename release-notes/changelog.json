@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.3.1",
+    "date": "2026-12-09",
+    "title": "Fix sidebar placement and dragging",
+    "changes": [
+      "Usage now mounts beside Projects and Recents inside their shared section group, instead of outside it.",
+      "Drag the Usage heading to move it between sidebar sections, with a drop indicator. Alt+Up and Alt+Down also move it.",
+      "Usage keeps its existing styling and stays visible across sidebar destinations."
+    ]
+  },
+  {
     "version": "1.3.0",
     "date": "2026-12-09",
     "title": "Usage everywhere in the sidebar",
