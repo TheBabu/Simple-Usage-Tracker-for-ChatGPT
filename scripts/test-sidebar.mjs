@@ -105,7 +105,6 @@ function sidebar(...pageChildren) {
   const bindings = loadTracker(ctx, [
     'findSidebarAnchor', 'usageDestination', 'onMountMutations', 'mountSidebar', 'removeSidebar', 'ensureMounted',
     'setSeparateResetsDropdown', 'setCollapsed', 'setResetsCollapsed', 'sidebar',
-    'state', 'normalizeSidebarPosition', 'sidebarDropPosition', 'startSidebarDrag', 'onSidebarDragOver', 'onSidebarDrop',
   ]);
   return { ...bindings, frames, location: ctx.location };
 }
@@ -505,67 +504,50 @@ test('keeps the same shared Usage section on all destinations and the Codex swit
   }
 });
 
-test('moves Usage relative to native section wrappers and restores the position after replacements', () => {
+test('keeps Usage outside the native preview group and uses native section padding', () => {
   const shell = element(shellMarker);
   const scroll = element(scrollMarker);
   const layout = element();
   layout.display = 'flex';
-  const group = element();
-  scroll.getBoundingClientRect = () => ({ left: 0, right: 340, top: 0, bottom: 600 });
-  const makeSection = (heading) => {
-    const wrapper = element('[data-section]');
-    const section = element('[data-app-action-sidebar-section]', '[data-app-action-sidebar-section-heading]');
-    section.setAttribute('data-app-action-sidebar-section-heading', heading);
-    section.getBoundingClientRect = () => ({ top: heading === 'Projects' ? 100 : 170, height: 36 });
-    wrapper.append(section);
-    return { wrapper, section };
-  };
-  const projects = makeSection('Projects');
-  const recents = makeSection('Recents');
-  group.append(projects.wrapper, recents.wrapper);
-  layout.append(group);
+  const group = element('[class~="group/preview"]');
+  group.display = 'contents';
+  const shortcuts = element();
+  const projects = element('[data-section]');
+  const recents = element('[data-section]');
+  projects.append(element('[data-app-action-sidebar-section]'));
+  recents.append(element('[data-app-action-sidebar-section]'));
+  group.append(projects, recents);
+  layout.append(shortcuts, group);
   scroll.append(layout);
   shell.append(scroll);
-  const { mountSidebar, state, sidebar: view, setSeparateResetsDropdown, normalizeSidebarPosition,
-    sidebarDropPosition, startSidebarDrag, onSidebarDragOver, onSidebarDrop } = sidebar(shell);
+  const { mountSidebar, sidebar: view, setSeparateResetsDropdown, setCollapsed } = sidebar(shell);
   mountSidebar();
-  assert.deepEqual(layout.children, [group]);
-  assert.deepEqual(group.children, [view.usage.root, projects.wrapper, recents.wrapper]);
-  const event = { button: 0, pointerId: 1, clientX: 100, clientY: 60,
-    preventDefault() {}, stopPropagation() {} };
-  assert.equal(sidebarDropPosition(scroll, 105).heading, 'Projects');
-  assert.equal(sidebarDropPosition(scroll, 145).heading, 'Recents');
-  assert.equal(sidebarDropPosition(scroll, 250).side, 'after');
-  // A native drag alone cannot reorder Usage.
-  onSidebarDrop(event);
-  assert.equal(state.sidebarPosition, null);
-  startSidebarDrag(event);
-  const drop = { ...event, clientY: 145 };
-  onSidebarDragOver(drop);
-  assert.ok(recents.wrapper.classList.contains('cgut-drop-before'));
-  onSidebarDrop(drop);
-  assert.equal(recents.wrapper.classList.contains('cgut-drop-before'), false);
-  assert.equal(state.sidebarPosition.heading, 'Recents');
-  assert.equal(state.sidebarPosition.side, 'before');
-  assert.deepEqual(group.children, [projects.wrapper, view.usage.root, recents.wrapper]);
+  assert.deepEqual(layout.children, [shortcuts, view.usage.root, group]);
+  assert.deepEqual(group.children, [projects, recents]);
+  assert.ok(view.usage.root.classList.contains('cgut-sidebar-native'));
+  assert.ok(view.usage.root.classList.contains('px-row-x'));
+  assert.equal(view.usage.root.classList.contains(insetParentClass), false);
+  assert.equal(view.usage.header.draggable, undefined);
+  setCollapsed(true);
+  assert.equal(view.usage.body.hidden, true);
   setSeparateResetsDropdown(true);
   mountSidebar();
-  assert.deepEqual(group.children, [projects.wrapper, view.usage.root, view.resets.root, recents.wrapper]);
-  const insertBefore = group.insertBefore;
-  group.insertBefore = () => assert.fail('Unexpected remount');
+  assert.deepEqual(layout.children, [shortcuts, view.usage.root, view.resets.root, group]);
+  assert.ok(view.resets.root.classList.contains('px-row-x'));
+  // Reordering native sections does not move Usage or trigger needless DOM changes.
+  group.append(projects);
+  const insertBefore = layout.insertBefore;
+  layout.insertBefore = () => assert.fail('Unexpected remount');
   mountSidebar();
-  group.insertBefore = insertBefore;
-  // Native reorder: follow the saved relative heading without moving native sections.
-  group.append(projects.wrapper);
+  layout.insertBefore = insertBefore;
+  assert.deepEqual(group.children, [recents, projects]);
+  assert.deepEqual(layout.children, [shortcuts, view.usage.root, view.resets.root, group]);
+  // On an older sidebar, drop the native padding utility and fall back to existing styling.
+  const replacement = element(scrollMarker);
+  replacement.append(element('[data-app-action-sidebar-section]'));
+  scroll.remove();
+  shell.append(replacement);
   mountSidebar();
-  assert.deepEqual(group.children, [view.usage.root, view.resets.root, recents.wrapper, projects.wrapper]);
-  // A removed/hidden anchor temporarily falls back to the first native wrapper, then returns.
-  recents.wrapper.remove();
-  mountSidebar();
-  assert.deepEqual(group.children, [view.usage.root, view.resets.root, projects.wrapper]);
-  const replacement = makeSection('Recents');
-  group.append(replacement.wrapper);
-  mountSidebar();
-  assert.deepEqual(group.children, [projects.wrapper, view.usage.root, view.resets.root, replacement.wrapper]);
-  assert.equal(normalizeSidebarPosition({ heading: 'Projects', side: 'invalid' }), null);
+  assert.equal(view.usage.root.classList.contains('px-row-x'), false);
+  assert.equal(view.resets.root.classList.contains('cgut-sidebar-native'), false);
 });

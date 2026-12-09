@@ -64,7 +64,7 @@
       { selector: 'nav[aria-label="Chat history"]', mode: 'append' },
     ],
     sidebarSections: '[data-app-action-sidebar-section]',
-    sidebarSectionHeading: '[data-app-action-sidebar-section-heading]',
+    sidebarSectionGroup: '[class~="group/preview"]',
     sidebarSectionWrapper: '[data-section]',
     sidebarNav: 'nav',
     stopButton: 'button[data-testid="stop-button"]',
@@ -94,7 +94,6 @@
     ledger: {},
     collapsed: false,
     resetsCollapsed: false,
-    sidebarPosition: null, // relative to a native section heading, shared across Chat and Codex
     separateResetsDropdown: false, // console-only preference
     showBar: true,         // the popup's "Usage bar in the message box" option
     display: 'used',       // the popup's "Show usage" option: 'used' or 'left'
@@ -446,10 +445,6 @@
       if (alive()) chrome.storage.local.set({ sidebarCollapsed: !state.collapsed });
     });
     usage.root.id = 'cgut-sidebar';
-    usage.header.title = 'Drag to move Usage, or use Alt+Up/Down';
-    usage.header.addEventListener('pointerdown', startSidebarDrag);
-    usage.header.addEventListener('keydown', moveSidebarWithKeyboard);
-    usage.header.addEventListener('click', suppressSidebarDragClick, true);
     usage.body.append(panel.root);
 
     return { usage, resets: null, panel };
@@ -472,7 +467,7 @@
       sidebar.resets.body.append(panel.resetList, panel.resetStatus);
       setSectionCollapsed(sidebar.resets, state.resetsCollapsed);
     } else {
-      panel.resets.classList.remove('cgut-root', 'cgut-sidebar', 'cgut-sidebar-section', 'cgut-collapsed', 'cgut-sidebar-inset-parent');
+      panel.resets.classList.remove('cgut-root', 'cgut-sidebar', 'cgut-sidebar-section', 'cgut-collapsed', 'cgut-sidebar-inset-parent', 'cgut-sidebar-native', 'px-row-x');
       panel.resets.replaceChildren(panel.resetHeading, panel.resetList);
       panel.root.insertBefore(panel.resets, panel.note);
       panel.root.insertBefore(panel.resetStatus, panel.note);
@@ -609,15 +604,20 @@
   }
 
   function findScrollAnchor(scroll) {
-    // The unified sidebar's section wrappers may live inside display:contents or a sortable
-    // group. Mount at that exact level, not outside the group where spacing can differ.
-    const firstSlot = sidebarSectionSlots(scroll).find(({ node, section }) => node !== section);
-    if (firstSlot) return { node: firstSlot.node, mode: 'before' };
-    // New chat can be followed by a wrapper around Projects and Recents. Insert before
-    // the first visible native section even when the sections are nested.
+    // Keep Usage fixed before the native sortable group. That group uses display:contents,
+    // so the surrounding column supplies the same section gap as for Projects and Recents.
+    // Do not insert into or emulate ChatGPT's private drag-and-drop controller.
     const section = Array.from(scroll.querySelectorAll(SELECTORS.sidebarSections))
       .find((node) => isSidebarVisible(node) || Array.from(node.children).some(isSidebarVisible));
     if (!section) return { node: scroll, mode: 'afterFirstChild' };
+    const group = section.closest(SELECTORS.sidebarSectionGroup);
+    if (group && group.closest(SELECTORS.sidebarScroll) === scroll) {
+      return { node: group, mode: 'before', nativeSection: true };
+    }
+    const wrapper = section.closest(SELECTORS.sidebarSectionWrapper);
+    if (wrapper && wrapper.closest(SELECTORS.sidebarScroll) === scroll) {
+      return { node: wrapper, mode: 'before', nativeSection: true };
+    }
 
     // With New chat in the fixed header, use the native sections' flex column so its spacing
     // applies to Usage too. Otherwise, use the section itself as the insertion point.
@@ -626,137 +626,6 @@
       if (style.display === 'flex' && style.flexDirection === 'column') return { node, mode: 'before' };
     }
     return { node: section, mode: 'before' };
-  }
-
-  // Store a position relative to a native heading rather than an index: ChatGPT can reorder,
-  // hide or replace its own sections. Never move a React-owned section ourselves.
-  function sidebarSectionSlots(scroll) {
-    return Array.from(scroll.querySelectorAll(SELECTORS.sidebarSectionHeading))
-      .filter(isSidebarVisible)
-      .map((section) => {
-        const wrapper = section.closest(SELECTORS.sidebarSectionWrapper);
-        const node = wrapper && wrapper.closest(SELECTORS.sidebarScroll) === scroll ? wrapper : section;
-        const header = section.firstElementChild?.firstElementChild || section;
-        return { section, node, header, heading: section.getAttribute('data-app-action-sidebar-section-heading') };
-      })
-      .filter(({ heading }) => heading);
-  }
-
-  function normalizeSidebarPosition(position) {
-    return position && typeof position.heading === 'string' && position.heading
-      && ['before', 'after'].includes(position.side)
-      ? { heading: position.heading, side: position.side } : null;
-  }
-
-  function findPositionedSidebarAnchor(scroll, position) {
-    if (!position) return null;
-    const slot = sidebarSectionSlots(scroll).find(({ heading }) => heading === position.heading);
-    return slot ? { node: slot.node, mode: position.side } : null;
-  }
-
-  // ChatGPT's sortable controller uses private state. Keep our section in the same layout,
-  // but handle only a drag started on Usage; never intercept a native section drag.
-  let sidebarDrag = null;
-  let sidebarDropMarker = null;
-  let suppressDragClick = false;
-
-  function startSidebarDrag(event) {
-    const scroll = sidebar.usage.root.closest(SELECTORS.sidebarScroll);
-    if (event.button !== 0 || event.isPrimary === false || !scroll || !sidebarSectionSlots(scroll).length) return;
-    sidebarDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false, scroll };
-  }
-
-  function clearSidebarDropMarker() {
-    sidebarDropMarker?.node.classList.remove('cgut-drop-before', 'cgut-drop-after');
-    sidebarDropMarker = null;
-  }
-
-  function endSidebarDrag() {
-    sidebarDrag = null;
-    clearSidebarDropMarker();
-    sidebar.usage.root.classList.remove('cgut-sidebar-dragging');
-  }
-
-  // Use header geometry and the entire shared scroll area, including whitespace. A collapsed
-  // section, a nested drag handle or a gap must not become a dead drop target.
-  function sidebarDropPosition(scroll, clientY) {
-    const slots = sidebarSectionSlots(scroll);
-    for (const slot of slots) {
-      const rect = slot.header.getBoundingClientRect();
-      if (clientY < rect.top + rect.height / 2) return { heading: slot.heading, side: 'before' };
-    }
-    return slots.length ? { heading: slots[slots.length - 1].heading, side: 'after' } : null;
-  }
-
-  function showSidebarDropMarker(scroll, position) {
-    const slot = position && sidebarSectionSlots(scroll).find(({ heading }) => heading === position.heading);
-    if (sidebarDropMarker?.node === slot?.node && sidebarDropMarker?.side === position?.side) return;
-    clearSidebarDropMarker();
-    if (!slot) return;
-    sidebarDropMarker = { node: slot.node, side: position.side };
-    slot.node.classList.add(position.side === 'before' ? 'cgut-drop-before' : 'cgut-drop-after');
-  }
-
-  function onSidebarDragOver(event) {
-    const drag = sidebarDrag;
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    if (!drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
-    drag.active = true;
-    sidebar.usage.root.classList.add('cgut-sidebar-dragging');
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = drag.scroll.getBoundingClientRect();
-    const inside = event.clientX >= rect.left && event.clientX <= rect.right
-      && event.clientY >= rect.top && event.clientY <= rect.bottom;
-    showSidebarDropMarker(drag.scroll, inside ? sidebarDropPosition(drag.scroll, event.clientY) : null);
-  }
-
-  function saveSidebarPosition(position) {
-    state.sidebarPosition = position;
-    if (alive()) chrome.storage.local.set({ sidebarPosition: position });
-    mountSidebar();
-  }
-
-  function onSidebarDrop(event) {
-    const drag = sidebarDrag;
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    if (drag.active) {
-      event.preventDefault();
-      event.stopPropagation();
-      suppressDragClick = true;
-      setTimeout(() => { suppressDragClick = false; }, 0);
-    }
-    const rect = drag.scroll.getBoundingClientRect();
-    const position = drag.active && event.clientX >= rect.left && event.clientX <= rect.right
-      && event.clientY >= rect.top && event.clientY <= rect.bottom
-      ? sidebarDropPosition(drag.scroll, event.clientY) : null;
-    endSidebarDrag();
-    if (position) saveSidebarPosition(position);
-  }
-
-  function suppressSidebarDragClick(event) {
-    if (!suppressDragClick) return;
-    suppressDragClick = false;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }
-
-  function moveSidebarWithKeyboard(event) {
-    if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    const root = sidebar.usage.root;
-    const scroll = root.closest(SELECTORS.sidebarScroll);
-    if (!scroll) return;
-    const slots = sidebarSectionSlots(scroll).filter(({ node }) => node.parentElement === root.parentElement);
-    const siblings = Array.from(root.parentElement.children);
-    const index = siblings.indexOf(root);
-    const up = event.key === 'ArrowUp';
-    const slot = up ? slots.findLast(({ node }) => siblings.indexOf(node) < index)
-      : slots.find(({ node }) => siblings.indexOf(node) > index);
-    if (!slot) return;
-    event.preventDefault();
-    event.stopPropagation();
-    saveSidebarPosition({ heading: slot.heading, side: up ? 'before' : 'after' });
-    sidebar.usage.header.focus();
   }
 
   function findSidebarAnchor(destination = usageDestination()) {
@@ -773,7 +642,7 @@
 
     // Use the visible shared scroller regardless of the selected destination.
     const scroll = Array.from(root.querySelectorAll(SELECTORS.sidebarScroll)).findLast(isSidebarVisible);
-    if (scroll) return findPositionedSidebarAnchor(scroll, state.sidebarPosition) || findScrollAnchor(scroll);
+    if (scroll) return findScrollAnchor(scroll);
 
     for (const { selector, mode } of SELECTORS.legacySidebar) {
       const node = Array.from(root.querySelectorAll(selector)).findLast(isSidebarVisible);
@@ -998,12 +867,18 @@
       return;
     }
     const { usage, resets } = sidebar;
-    const { node, mode, insetByParent = false } = target;
-    usage.root.classList.toggle('cgut-sidebar-inset-parent', insetByParent);
-    resets?.root.classList.toggle('cgut-sidebar-inset-parent', insetByParent);
+    const { node, mode, insetByParent = false, nativeSection = false } = target;
+    for (const section of [usage, resets]) {
+      if (!section) continue;
+      section.root.classList.toggle('cgut-sidebar-inset-parent', insetByParent);
+      // Use the same outer padding utility as native section elements, and the existing
+      // row-cell inset inside it. Avoid applying the outer inset twice.
+      section.root.classList.toggle('cgut-sidebar-native', nativeSection);
+      section.root.classList.toggle('px-row-x', nativeSection);
+    }
     // Each dropdown must occupy its own slot in the native sidebar layout, so ChatGPT supplies
     // the same spacing as between its own sections, even when either dropdown is collapsed.
-    const parent = mode === 'before' || mode === 'after' ? node.parentElement : node;
+    const parent = mode === 'before' ? node.parentElement : node;
     let before = null;
     if (mode === 'afterFirstChild') {
       const children = Array.from(node.children).filter((child) => child !== usage.root && child !== resets?.root);
@@ -1012,9 +887,7 @@
       before = Array.from(node.children).find((child) => child !== usage.root && child !== resets?.root) ?? null;
     } else if (mode === 'before') {
       before = node;
-    } else if (mode === 'after') {
-      before = node.nextElementSibling;
-      while (before && (before === usage.root || before === resets?.root)) before = before.nextElementSibling;
+
     }
     if (usage.root.parentElement === parent && usage.root.nextElementSibling === (resets?.root ?? before)
         && (!resets || resets.root.nextElementSibling === before)) return;
@@ -1081,10 +954,6 @@
 
   function teardown() {
     observer?.disconnect();
-    document.removeEventListener('pointermove', onSidebarDragOver, true);
-    document.removeEventListener('pointerup', onSidebarDrop, true);
-    document.removeEventListener('pointercancel', endSidebarDrag, true);
-    endSidebarDrag();
     clearInterval(tickTimer);
     clearTimeout(state.pollTimer);
     dropBar();
@@ -1103,7 +972,7 @@
   async function init() {
     const stored = await chrome.storage.local.get([
       'usage', 'usageError', 'usageBackoff', 'creditLedger', 'sidebarCollapsed', 'sidebarResetsCollapsed',
-      'separateResetsDropdown', 'showComposerBar', 'hideUsageLimitBanner', 'usageDisplay', 'sidebarPosition',
+      'separateResetsDropdown', 'showComposerBar', 'hideUsageLimitBanner', 'usageDisplay',
     ]);
     state.usage = stored.usage || null;
     state.error = stored.usageError || null;
@@ -1112,7 +981,6 @@
     state.showBar = stored.showComposerBar !== false;
     state.display = stored.usageDisplay === 'left' ? 'left' : 'used';
     setUsageLimitBannerHidden(stored.hideUsageLimitBanner !== false);
-    state.sidebarPosition = normalizeSidebarPosition(stored.sidebarPosition);
     setCollapsed(stored.sidebarCollapsed === true);
     setResetsCollapsed(stored.sidebarResetsCollapsed === true);
     setSeparateResetsDropdown(stored.separateResetsDropdown === true);
@@ -1134,19 +1002,12 @@
     });
     tickTimer = setInterval(tick, TICK_MS);
     setTimeout(queueMount, MODE_WAIT_MS - (Date.now() - startedAt)); // stop waiting for the mode
-    document.addEventListener('pointermove', onSidebarDragOver, true);
-    document.addEventListener('pointerup', onSidebarDrop, true);
-    document.addEventListener('pointercancel', endSidebarDrag, true);
     document.addEventListener('transitionend', queueMount, true);
     document.addEventListener('animationend', queueMount, true);
     window.addEventListener('resize', queueMount);
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
-      if (changes.sidebarPosition) {
-        state.sidebarPosition = normalizeSidebarPosition(changes.sidebarPosition.newValue);
-        queueMount();
-      }
       if (changes.sidebarCollapsed) setCollapsed(changes.sidebarCollapsed.newValue === true);
       if (changes.sidebarResetsCollapsed) setResetsCollapsed(changes.sidebarResetsCollapsed.newValue === true);
       if (changes.separateResetsDropdown) {
