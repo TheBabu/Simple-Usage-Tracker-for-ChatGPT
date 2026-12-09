@@ -446,10 +446,10 @@
       if (alive()) chrome.storage.local.set({ sidebarCollapsed: !state.collapsed });
     });
     usage.root.id = 'cgut-sidebar';
-    usage.header.draggable = true;
-    usage.header.title = 'Drag to move Usage before or after a sidebar section';
-    usage.header.addEventListener('dragstart', startSidebarDrag);
-    usage.header.addEventListener('dragend', endSidebarDrag);
+    usage.header.title = 'Drag to move Usage, or use Alt+Up/Down';
+    usage.header.addEventListener('pointerdown', startSidebarDrag);
+    usage.header.addEventListener('keydown', moveSidebarWithKeyboard);
+    usage.header.addEventListener('click', suppressSidebarDragClick, true);
     usage.body.append(panel.root);
 
     return { usage, resets: null, panel };
@@ -609,6 +609,10 @@
   }
 
   function findScrollAnchor(scroll) {
+    // The unified sidebar's section wrappers may live inside display:contents or a sortable
+    // group. Mount at that exact level, not outside the group where spacing can differ.
+    const firstSlot = sidebarSectionSlots(scroll).find(({ node, section }) => node !== section);
+    if (firstSlot) return { node: firstSlot.node, mode: 'before' };
     // New chat can be followed by a wrapper around Projects and Recents. Insert before
     // the first visible native section even when the sections are nested.
     const section = Array.from(scroll.querySelectorAll(SELECTORS.sidebarSections))
@@ -632,7 +636,8 @@
       .map((section) => {
         const wrapper = section.closest(SELECTORS.sidebarSectionWrapper);
         const node = wrapper && wrapper.closest(SELECTORS.sidebarScroll) === scroll ? wrapper : section;
-        return { section, node, heading: section.getAttribute('data-app-action-sidebar-section-heading') };
+        const header = section.firstElementChild?.firstElementChild || section;
+        return { section, node, header, heading: section.getAttribute('data-app-action-sidebar-section-heading') };
       })
       .filter(({ heading }) => heading);
   }
@@ -649,53 +654,109 @@
     return slot ? { node: slot.node, mode: position.side } : null;
   }
 
-  // Only our own drag is handled. Native Projects/Recents drag handlers and their saved order
-  // remain untouched. Dropping above/below the middle of a section chooses its adjacent slot.
-  let draggingSidebar = false;
+  // ChatGPT's sortable controller uses private state. Keep our section in the same layout,
+  // but handle only a drag started on Usage; never intercept a native section drag.
+  let sidebarDrag = null;
+  let sidebarDropMarker = null;
+  let suppressDragClick = false;
 
   function startSidebarDrag(event) {
     const scroll = sidebar.usage.root.closest(SELECTORS.sidebarScroll);
-    if (!scroll || !sidebarSectionSlots(scroll).length || !event.dataTransfer) {
-      event.preventDefault();
-      return;
-    }
-    draggingSidebar = true;
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('application/x-cgut-sidebar', 'usage');
-    event.stopPropagation();
+    if (event.button !== 0 || event.isPrimary === false || !scroll || !sidebarSectionSlots(scroll).length) return;
+    sidebarDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, active: false, scroll };
+  }
+
+  function clearSidebarDropMarker() {
+    sidebarDropMarker?.node.classList.remove('cgut-drop-before', 'cgut-drop-after');
+    sidebarDropMarker = null;
   }
 
   function endSidebarDrag() {
-    draggingSidebar = false;
+    sidebarDrag = null;
+    clearSidebarDropMarker();
+    sidebar.usage.root.classList.remove('cgut-sidebar-dragging');
   }
 
-  function sidebarDropPosition(target, clientY) {
-    const scroll = sidebar.usage.root.closest(SELECTORS.sidebarScroll);
-    const section = target?.closest?.(SELECTORS.sidebarSectionHeading);
-    if (!scroll || !section) return null;
-    const slot = sidebarSectionSlots(scroll).find((item) => item.section === section);
-    if (!slot) return null;
-    const rect = section.getBoundingClientRect();
-    return { heading: slot.heading, side: clientY < rect.top + rect.height / 2 ? 'before' : 'after' };
+  // Use header geometry and the entire shared scroll area, including whitespace. A collapsed
+  // section, a nested drag handle or a gap must not become a dead drop target.
+  function sidebarDropPosition(scroll, clientY) {
+    const slots = sidebarSectionSlots(scroll);
+    for (const slot of slots) {
+      const rect = slot.header.getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) return { heading: slot.heading, side: 'before' };
+    }
+    return slots.length ? { heading: slots[slots.length - 1].heading, side: 'after' } : null;
+  }
+
+  function showSidebarDropMarker(scroll, position) {
+    const slot = position && sidebarSectionSlots(scroll).find(({ heading }) => heading === position.heading);
+    if (sidebarDropMarker?.node === slot?.node && sidebarDropMarker?.side === position?.side) return;
+    clearSidebarDropMarker();
+    if (!slot) return;
+    sidebarDropMarker = { node: slot.node, side: position.side };
+    slot.node.classList.add(position.side === 'before' ? 'cgut-drop-before' : 'cgut-drop-after');
   }
 
   function onSidebarDragOver(event) {
-    if (!draggingSidebar || !sidebarDropPosition(event.target, event.clientY)) return;
+    const drag = sidebarDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+    drag.active = true;
+    sidebar.usage.root.classList.add('cgut-sidebar-dragging');
     event.preventDefault();
     event.stopPropagation();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = drag.scroll.getBoundingClientRect();
+    const inside = event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    showSidebarDropMarker(drag.scroll, inside ? sidebarDropPosition(drag.scroll, event.clientY) : null);
   }
 
-  function onSidebarDrop(event) {
-    if (!draggingSidebar) return;
-    endSidebarDrag();
-    const position = sidebarDropPosition(event.target, event.clientY);
-    if (!position) return;
-    event.preventDefault();
-    event.stopPropagation();
+  function saveSidebarPosition(position) {
     state.sidebarPosition = position;
     if (alive()) chrome.storage.local.set({ sidebarPosition: position });
     mountSidebar();
+  }
+
+  function onSidebarDrop(event) {
+    const drag = sidebarDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (drag.active) {
+      event.preventDefault();
+      event.stopPropagation();
+      suppressDragClick = true;
+      setTimeout(() => { suppressDragClick = false; }, 0);
+    }
+    const rect = drag.scroll.getBoundingClientRect();
+    const position = drag.active && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom
+      ? sidebarDropPosition(drag.scroll, event.clientY) : null;
+    endSidebarDrag();
+    if (position) saveSidebarPosition(position);
+  }
+
+  function suppressSidebarDragClick(event) {
+    if (!suppressDragClick) return;
+    suppressDragClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  function moveSidebarWithKeyboard(event) {
+    if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    const root = sidebar.usage.root;
+    const scroll = root.closest(SELECTORS.sidebarScroll);
+    if (!scroll) return;
+    const slots = sidebarSectionSlots(scroll).filter(({ node }) => node.parentElement === root.parentElement);
+    const siblings = Array.from(root.parentElement.children);
+    const index = siblings.indexOf(root);
+    const up = event.key === 'ArrowUp';
+    const slot = up ? slots.findLast(({ node }) => siblings.indexOf(node) < index)
+      : slots.find(({ node }) => siblings.indexOf(node) > index);
+    if (!slot) return;
+    event.preventDefault();
+    event.stopPropagation();
+    saveSidebarPosition({ heading: slot.heading, side: up ? 'before' : 'after' });
+    sidebar.usage.header.focus();
   }
 
   function findSidebarAnchor(destination = usageDestination()) {
@@ -1020,8 +1081,9 @@
 
   function teardown() {
     observer?.disconnect();
-    document.removeEventListener('dragover', onSidebarDragOver, true);
-    document.removeEventListener('drop', onSidebarDrop, true);
+    document.removeEventListener('pointermove', onSidebarDragOver, true);
+    document.removeEventListener('pointerup', onSidebarDrop, true);
+    document.removeEventListener('pointercancel', endSidebarDrag, true);
     endSidebarDrag();
     clearInterval(tickTimer);
     clearTimeout(state.pollTimer);
@@ -1072,8 +1134,9 @@
     });
     tickTimer = setInterval(tick, TICK_MS);
     setTimeout(queueMount, MODE_WAIT_MS - (Date.now() - startedAt)); // stop waiting for the mode
-    document.addEventListener('dragover', onSidebarDragOver, true);
-    document.addEventListener('drop', onSidebarDrop, true);
+    document.addEventListener('pointermove', onSidebarDragOver, true);
+    document.addEventListener('pointerup', onSidebarDrop, true);
+    document.addEventListener('pointercancel', endSidebarDrag, true);
     document.addEventListener('transitionend', queueMount, true);
     document.addEventListener('animationend', queueMount, true);
     window.addEventListener('resize', queueMount);

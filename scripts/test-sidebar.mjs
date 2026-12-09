@@ -100,6 +100,7 @@ function sidebar(...pageChildren) {
     location: { pathname: '/' },
     getComputedStyle: (node) => ({ visibility: node.visibility, display: node.display, flexDirection: 'column' }),
     requestAnimationFrame: (callback) => frames.push(callback),
+    setTimeout: () => 0,
   });
   const bindings = loadTracker(ctx, [
     'findSidebarAnchor', 'usageDestination', 'onMountMutations', 'mountSidebar', 'removeSidebar', 'ensureMounted',
@@ -510,11 +511,12 @@ test('moves Usage relative to native section wrappers and restores the position 
   const layout = element();
   layout.display = 'flex';
   const group = element();
+  scroll.getBoundingClientRect = () => ({ left: 0, right: 340, top: 0, bottom: 600 });
   const makeSection = (heading) => {
     const wrapper = element('[data-section]');
     const section = element('[data-app-action-sidebar-section]', '[data-app-action-sidebar-section-heading]');
     section.setAttribute('data-app-action-sidebar-section-heading', heading);
-    section.getBoundingClientRect = () => ({ top: 100, height: 40 });
+    section.getBoundingClientRect = () => ({ top: heading === 'Projects' ? 100 : 170, height: 36 });
     wrapper.append(section);
     return { wrapper, section };
   };
@@ -527,21 +529,24 @@ test('moves Usage relative to native section wrappers and restores the position 
   const { mountSidebar, state, sidebar: view, setSeparateResetsDropdown, normalizeSidebarPosition,
     sidebarDropPosition, startSidebarDrag, onSidebarDragOver, onSidebarDrop } = sidebar(shell);
   mountSidebar();
-  assert.deepEqual(layout.children, [view.usage.root, group]);
-  assert.equal(view.usage.header.draggable, true);
-  const event = { target: projects.section, clientY: 135, preventDefault() {}, stopPropagation() {},
-    dataTransfer: { setData() {} } };
-  assert.equal(sidebarDropPosition(projects.section, 105).side, 'before');
-  assert.equal(sidebarDropPosition(projects.section, 135).side, 'after');
+  assert.deepEqual(layout.children, [group]);
+  assert.deepEqual(group.children, [view.usage.root, projects.wrapper, recents.wrapper]);
+  const event = { button: 0, pointerId: 1, clientX: 100, clientY: 60,
+    preventDefault() {}, stopPropagation() {} };
+  assert.equal(sidebarDropPosition(scroll, 105).heading, 'Projects');
+  assert.equal(sidebarDropPosition(scroll, 145).heading, 'Recents');
+  assert.equal(sidebarDropPosition(scroll, 250).side, 'after');
   // A native drag alone cannot reorder Usage.
   onSidebarDrop(event);
   assert.equal(state.sidebarPosition, null);
   startSidebarDrag(event);
-  onSidebarDragOver(event);
-  assert.equal(event.dataTransfer.dropEffect, 'move');
-  onSidebarDrop(event);
-  assert.equal(state.sidebarPosition.heading, 'Projects');
-  assert.equal(state.sidebarPosition.side, 'after');
+  const drop = { ...event, clientY: 145 };
+  onSidebarDragOver(drop);
+  assert.ok(recents.wrapper.classList.contains('cgut-drop-before'));
+  onSidebarDrop(drop);
+  assert.equal(recents.wrapper.classList.contains('cgut-drop-before'), false);
+  assert.equal(state.sidebarPosition.heading, 'Recents');
+  assert.equal(state.sidebarPosition.side, 'before');
   assert.deepEqual(group.children, [projects.wrapper, view.usage.root, recents.wrapper]);
   setSeparateResetsDropdown(true);
   mountSidebar();
@@ -553,14 +558,14 @@ test('moves Usage relative to native section wrappers and restores the position 
   // Native reorder: follow the saved relative heading without moving native sections.
   group.append(projects.wrapper);
   mountSidebar();
-  assert.deepEqual(group.children, [recents.wrapper, projects.wrapper, view.usage.root, view.resets.root]);
-  // A removed/hidden anchor temporarily falls back to the default, then returns.
-  projects.wrapper.remove();
+  assert.deepEqual(group.children, [view.usage.root, view.resets.root, recents.wrapper, projects.wrapper]);
+  // A removed/hidden anchor temporarily falls back to the first native wrapper, then returns.
+  recents.wrapper.remove();
   mountSidebar();
-  assert.deepEqual(layout.children, [view.usage.root, view.resets.root, group]);
-  const replacement = makeSection('Projects');
+  assert.deepEqual(group.children, [view.usage.root, view.resets.root, projects.wrapper]);
+  const replacement = makeSection('Recents');
   group.append(replacement.wrapper);
   mountSidebar();
-  assert.deepEqual(group.children, [recents.wrapper, replacement.wrapper, view.usage.root, view.resets.root]);
+  assert.deepEqual(group.children, [projects.wrapper, view.usage.root, view.resets.root, replacement.wrapper]);
   assert.equal(normalizeSidebarPosition({ heading: 'Projects', side: 'invalid' }), null);
 });

@@ -234,3 +234,18 @@ html.cgut-hide-usage-limit-banner div:has(> .contents:only-child > .cgut-usage-l
   display: flex;
   flex-direction: column;
 }
+
+/* Drag feedback is an outline, not a border or spacer: it must not change sidebar geometry. */
+.cgut-sidebar-header {
+  touch-action: pan-y;
+}
+.cgut-sidebar-dragging .cgut-sidebar-header {
+  cursor: grabbing;
+  opacity: 0.65;
+}
+.cgut-drop-before {
+  box-shadow: 0 -2px 0 var(--cgut-accent, currentColor);
+}
+.cgut-drop-after {
+  box-shadow: 0 2px 0 var(--cgut-accent, currentColor);
+}
