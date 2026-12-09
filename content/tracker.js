@@ -64,6 +64,9 @@
       { selector: 'nav[aria-label="Chat history"]', mode: 'append' },
     ],
     sidebarSections: '[data-app-action-sidebar-section]',
+    sidebarSectionHeading: '[data-app-action-sidebar-section-heading]',
+    sidebarSectionWrapper: '[data-section]',
+    sidebarNav: 'nav',
     stopButton: 'button[data-testid="stop-button"]',
     // Scope the generic "Stop" label to the active composer so other panels cannot trigger a refresh.
     stopButtonInComposer: 'button:is([aria-label="Stop" i], [aria-label="Stop streaming" i], [aria-label="Stop generating" i])',
@@ -91,6 +94,7 @@
     ledger: {},
     collapsed: false,
     resetsCollapsed: false,
+    sidebarPosition: null, // relative to a native section heading, shared across Chat and Codex
     separateResetsDropdown: false, // console-only preference
     showBar: true,         // the popup's "Usage bar in the message box" option
     display: 'used',       // the popup's "Show usage" option: 'used' or 'left'
@@ -442,6 +446,10 @@
       if (alive()) chrome.storage.local.set({ sidebarCollapsed: !state.collapsed });
     });
     usage.root.id = 'cgut-sidebar';
+    usage.header.draggable = true;
+    usage.header.title = 'Drag to move Usage before or after a sidebar section';
+    usage.header.addEventListener('dragstart', startSidebarDrag);
+    usage.header.addEventListener('dragend', endSidebarDrag);
     usage.body.append(panel.root);
 
     return { usage, resets: null, panel };
@@ -578,11 +586,11 @@
     const destination = lastVisible(SELECTORS.activeRailDestination);
     if (destination) {
       if (destination.matches(SELECTORS.scheduledRailDestination)) return 'scheduled';
-      return destination.matches(SELECTORS.chatRailDestinations) ? 'chat' : null;
+      return destination.matches(SELECTORS.chatRailDestinations) ? 'chat' : 'other';
     }
     // A direct link can load the feature view before the app has marked the active rail tab.
     if (/^\/scheduled(?:\/|$)/.test(location.pathname)) return 'scheduled';
-    return /^\/(?:space|spaces|plugins|skills)(?:\/|$)/.test(location.pathname) ? null : 'chat';
+    return /^\/(?:space|spaces|plugins|skills)(?:\/|$)/.test(location.pathname) ? 'other' : 'chat';
   }
 
   function findScheduledAnchor(root) {
@@ -616,22 +624,104 @@
     return { node: section, mode: 'before' };
   }
 
+  // Store a position relative to a native heading rather than an index: ChatGPT can reorder,
+  // hide or replace its own sections. Never move a React-owned section ourselves.
+  function sidebarSectionSlots(scroll) {
+    return Array.from(scroll.querySelectorAll(SELECTORS.sidebarSectionHeading))
+      .filter(isSidebarVisible)
+      .map((section) => {
+        const wrapper = section.closest(SELECTORS.sidebarSectionWrapper);
+        const node = wrapper && wrapper.closest(SELECTORS.sidebarScroll) === scroll ? wrapper : section;
+        return { section, node, heading: section.getAttribute('data-app-action-sidebar-section-heading') };
+      })
+      .filter(({ heading }) => heading);
+  }
+
+  function normalizeSidebarPosition(position) {
+    return position && typeof position.heading === 'string' && position.heading
+      && ['before', 'after'].includes(position.side)
+      ? { heading: position.heading, side: position.side } : null;
+  }
+
+  function findPositionedSidebarAnchor(scroll, position) {
+    if (!position) return null;
+    const slot = sidebarSectionSlots(scroll).find(({ heading }) => heading === position.heading);
+    return slot ? { node: slot.node, mode: position.side } : null;
+  }
+
+  // Only our own drag is handled. Native Projects/Recents drag handlers and their saved order
+  // remain untouched. Dropping above/below the middle of a section chooses its adjacent slot.
+  let draggingSidebar = false;
+
+  function startSidebarDrag(event) {
+    const scroll = sidebar.usage.root.closest(SELECTORS.sidebarScroll);
+    if (!scroll || !sidebarSectionSlots(scroll).length || !event.dataTransfer) {
+      event.preventDefault();
+      return;
+    }
+    draggingSidebar = true;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-cgut-sidebar', 'usage');
+    event.stopPropagation();
+  }
+
+  function endSidebarDrag() {
+    draggingSidebar = false;
+  }
+
+  function sidebarDropPosition(target, clientY) {
+    const scroll = sidebar.usage.root.closest(SELECTORS.sidebarScroll);
+    const section = target?.closest?.(SELECTORS.sidebarSectionHeading);
+    if (!scroll || !section) return null;
+    const slot = sidebarSectionSlots(scroll).find((item) => item.section === section);
+    if (!slot) return null;
+    const rect = section.getBoundingClientRect();
+    return { heading: slot.heading, side: clientY < rect.top + rect.height / 2 ? 'before' : 'after' };
+  }
+
+  function onSidebarDragOver(event) {
+    if (!draggingSidebar || !sidebarDropPosition(event.target, event.clientY)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  }
+
+  function onSidebarDrop(event) {
+    if (!draggingSidebar) return;
+    endSidebarDrag();
+    const position = sidebarDropPosition(event.target, event.clientY);
+    if (!position) return;
+    event.preventDefault();
+    event.stopPropagation();
+    state.sidebarPosition = position;
+    if (alive()) chrome.storage.local.set({ sidebarPosition: position });
+    mountSidebar();
+  }
+
   function findSidebarAnchor(destination = usageDestination()) {
-    if (!destination) return null;
     const shells = Array.from(document.querySelectorAll(SELECTORS.sidebarShell));
     const shell = shells.findLast(isSidebarVisible);
     if (shells.length && !shell) return null;
 
     const root = shell || document;
-    if (destination === 'scheduled') return findScheduledAnchor(root);
+    // Older Scheduled layouts have a dedicated list. New unified sidebars retain the shared
+    // conversations scroller on every destination, including Chat and Codex.
+    if (destination === 'scheduled' && root.querySelector(SELECTORS.scheduledSidebar)) {
+      return findScheduledAnchor(root);
+    }
 
-    // Home and Codex share a conversations scroller. Other destinations can retain it offscreen.
+    // Use the visible shared scroller regardless of the selected destination.
     const scroll = Array.from(root.querySelectorAll(SELECTORS.sidebarScroll)).findLast(isSidebarVisible);
-    if (scroll) return findScrollAnchor(scroll);
+    if (scroll) return findPositionedSidebarAnchor(scroll, state.sidebarPosition) || findScrollAnchor(scroll);
 
     for (const { selector, mode } of SELECTORS.legacySidebar) {
       const node = Array.from(root.querySelectorAll(selector)).findLast(isSidebarVisible);
       if (node) return { node, mode };
+    }
+    // A feature can supply its own navigation list instead of the conversations scroller.
+    if (shell && destination !== 'chat') {
+      const nav = Array.from(shell.querySelectorAll(SELECTORS.sidebarNav)).findLast(isSidebarVisible);
+      if (nav) return { node: nav, mode: 'append' };
     }
     return null;
   }
@@ -852,7 +942,7 @@
     resets?.root.classList.toggle('cgut-sidebar-inset-parent', insetByParent);
     // Each dropdown must occupy its own slot in the native sidebar layout, so ChatGPT supplies
     // the same spacing as between its own sections, even when either dropdown is collapsed.
-    const parent = mode === 'before' ? node.parentElement : node;
+    const parent = mode === 'before' || mode === 'after' ? node.parentElement : node;
     let before = null;
     if (mode === 'afterFirstChild') {
       const children = Array.from(node.children).filter((child) => child !== usage.root && child !== resets?.root);
@@ -861,6 +951,9 @@
       before = Array.from(node.children).find((child) => child !== usage.root && child !== resets?.root) ?? null;
     } else if (mode === 'before') {
       before = node;
+    } else if (mode === 'after') {
+      before = node.nextElementSibling;
+      while (before && (before === usage.root || before === resets?.root)) before = before.nextElementSibling;
     }
     if (usage.root.parentElement === parent && usage.root.nextElementSibling === (resets?.root ?? before)
         && (!resets || resets.root.nextElementSibling === before)) return;
@@ -875,9 +968,8 @@
     const destination = usageDestination();
     if (destination !== 'chat') {
       if (state.barOpen || bar.root.isConnected) dropBar();
-      // Scheduled has no chat composer; only show its sidebar section.
-      if (destination === 'scheduled') mountSidebar(destination);
-      else removeSidebar();
+      // Feature pages need no composer bar, but Usage stays in the sidebar.
+      mountSidebar(destination);
       return;
     }
     // The mode first, so the bar opens or closes in the same frame as a Chat/Work switch.
@@ -928,6 +1020,9 @@
 
   function teardown() {
     observer?.disconnect();
+    document.removeEventListener('dragover', onSidebarDragOver, true);
+    document.removeEventListener('drop', onSidebarDrop, true);
+    endSidebarDrag();
     clearInterval(tickTimer);
     clearTimeout(state.pollTimer);
     dropBar();
@@ -946,7 +1041,7 @@
   async function init() {
     const stored = await chrome.storage.local.get([
       'usage', 'usageError', 'usageBackoff', 'creditLedger', 'sidebarCollapsed', 'sidebarResetsCollapsed',
-      'separateResetsDropdown', 'showComposerBar', 'hideUsageLimitBanner', 'usageDisplay',
+      'separateResetsDropdown', 'showComposerBar', 'hideUsageLimitBanner', 'usageDisplay', 'sidebarPosition',
     ]);
     state.usage = stored.usage || null;
     state.error = stored.usageError || null;
@@ -955,6 +1050,7 @@
     state.showBar = stored.showComposerBar !== false;
     state.display = stored.usageDisplay === 'left' ? 'left' : 'used';
     setUsageLimitBannerHidden(stored.hideUsageLimitBanner !== false);
+    state.sidebarPosition = normalizeSidebarPosition(stored.sidebarPosition);
     setCollapsed(stored.sidebarCollapsed === true);
     setResetsCollapsed(stored.sidebarResetsCollapsed === true);
     setSeparateResetsDropdown(stored.separateResetsDropdown === true);
@@ -976,12 +1072,18 @@
     });
     tickTimer = setInterval(tick, TICK_MS);
     setTimeout(queueMount, MODE_WAIT_MS - (Date.now() - startedAt)); // stop waiting for the mode
+    document.addEventListener('dragover', onSidebarDragOver, true);
+    document.addEventListener('drop', onSidebarDrop, true);
     document.addEventListener('transitionend', queueMount, true);
     document.addEventListener('animationend', queueMount, true);
     window.addEventListener('resize', queueMount);
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
+      if (changes.sidebarPosition) {
+        state.sidebarPosition = normalizeSidebarPosition(changes.sidebarPosition.newValue);
+        queueMount();
+      }
       if (changes.sidebarCollapsed) setCollapsed(changes.sidebarCollapsed.newValue === true);
       if (changes.sidebarResetsCollapsed) setResetsCollapsed(changes.sidebarResetsCollapsed.newValue === true);
       if (changes.separateResetsDropdown) {

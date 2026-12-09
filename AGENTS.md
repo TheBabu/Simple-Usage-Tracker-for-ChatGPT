@@ -85,6 +85,7 @@ ChatGPT's markup changes often, and none of it is a public API.
     box with the live one. The bar waits for the live box on reload (`SELECTORS.composerStandIn`).
     During a send, it stays open while ChatGPT swaps composers.
   - The box is currently a CSS grid, so the bar gives itself a row below the others.
+- **Sidebar:** Usage follows the visible shared sidebar across destinations. Its heading can be dragged before or after native sections; the extension stores only the relative section heading and side, never changes ChatGPT’s own section order. The old dedicated Scheduled layout remains supported.
 - **Chat vs Work/Codex:** the bar shows in Work and Codex. Mode detection prefers the home
   Composer mode toggle and the Select chat surface button, then explicit surface URLs and known
   placeholders. An unfamiliar placeholder must not be treated as Chat: project, plan and follow-up
