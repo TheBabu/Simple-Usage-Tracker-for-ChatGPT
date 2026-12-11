@@ -551,3 +551,29 @@ test('keeps Usage outside the native preview group and uses native section paddi
   assert.equal(view.usage.root.classList.contains('px-row-x'), false);
   assert.equal(view.resets.root.classList.contains('cgut-sidebar-native'), false);
 });
+
+test('keeps the same sidebar slots while Projects and Recents load', () => {
+  const scroll = element(scrollMarker);
+  const layout = element();
+  const shortcuts = element('[data-sidebar-primary-navigation]');
+  layout.append(shortcuts);
+  scroll.append(layout);
+  const { mountSidebar, sidebar: view, setSeparateResetsDropdown } = sidebar(scroll);
+  setSeparateResetsDropdown(true);
+
+  mountSidebar();
+  assert.deepEqual(layout.children, [shortcuts, view.usage.root, view.resets.root]);
+  assert.ok(view.usage.root.classList.contains('cgut-sidebar-native'));
+  assert.ok(view.resets.root.classList.contains('cgut-sidebar-native'));
+
+  const group = element('[class~="group/preview"]');
+  group.display = 'contents';
+  layout.append(group);
+  const section = element('[data-app-action-sidebar-section]');
+  mountSidebar();
+  group.append(section);
+  layout.insertBefore = () => assert.fail('Loading native sections should not remount Usage');
+  mountSidebar();
+  assert.deepEqual(layout.children, [shortcuts, view.usage.root, view.resets.root, group]);
+  assert.deepEqual(group.children, [section]);
+});

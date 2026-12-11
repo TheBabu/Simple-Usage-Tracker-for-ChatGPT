@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.3.2",
+    "date": "2026-12-11",
+    "title": "Restore default sidebar placement",
+    "changes": [
+      "Usage aligns with the native sidebar headings and keeps its spacing while Projects and Recents load.",
+      "Usage returns to its fixed position above the conversation sections. ChatGPT handles drag and drop for its own sidebar items.",
+      "The remaining credit balance is centered beside the monthly usage details and uses a softer text color."
+    ]
+  },
+  {
     "version": "1.3.1",
     "date": "2026-12-09",
     "title": "Fix sidebar placement and dragging",

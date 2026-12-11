@@ -59,6 +59,7 @@
     sidebarShell: '[data-sidebar-navigation-root], [data-slate-sidebar-content]',
     sidebarInactive: '[data-sidebar-collapsed], [data-app-navigation-rail]',
     sidebarScroll: '[data-app-action-sidebar-scroll]',
+    sidebarPrimaryNav: '[data-sidebar-primary-navigation]',
     legacySidebar: [
       { selector: '#history', mode: 'before' },
       { selector: 'nav[aria-label="Chat history"]', mode: 'append' },
@@ -79,7 +80,7 @@
 
   const SIDEBAR_ANCHORS = [
     SELECTORS.activeRailDestination, SELECTORS.sidebarShell, SELECTORS.sidebarScroll, SELECTORS.sidebarSections,
-    SELECTORS.scheduledSidebar,
+    SELECTORS.sidebarPrimaryNav, SELECTORS.scheduledSidebar,
     ...[SELECTORS.sidebarHeader, SELECTORS.scheduledScroll, SELECTORS.scheduledSections]
       .map((selector) => `${SELECTORS.scheduledSidebar} ${selector}`),
     ...SELECTORS.legacySidebar.map(({ selector }) => selector),
@@ -609,7 +610,13 @@
     // Do not insert into or emulate ChatGPT's private drag-and-drop controller.
     const section = Array.from(scroll.querySelectorAll(SELECTORS.sidebarSections))
       .find((node) => isSidebarVisible(node) || Array.from(node.children).some(isSidebarVisible));
-    if (!section) return { node: scroll, mode: 'afterFirstChild' };
+    if (!section) {
+      // Projects and Recents can be absent during loading. Use the primary navigation's
+      // column so Usage has the same gap and inset before those sections appear.
+      const primaryNav = Array.from(scroll.querySelectorAll(SELECTORS.sidebarPrimaryNav)).find(isSidebarVisible);
+      if (primaryNav) return { node: primaryNav, mode: 'after', nativeSection: true };
+      return { node: scroll, mode: 'afterFirstChild' };
+    }
     const group = section.closest(SELECTORS.sidebarSectionGroup);
     if (group && group.closest(SELECTORS.sidebarScroll) === scroll) {
       return { node: group, mode: 'before', nativeSection: true };
@@ -878,16 +885,16 @@
     }
     // Each dropdown must occupy its own slot in the native sidebar layout, so ChatGPT supplies
     // the same spacing as between its own sections, even when either dropdown is collapsed.
-    const parent = mode === 'before' ? node.parentElement : node;
+    const parent = mode === 'before' || mode === 'after' ? node.parentElement : node;
     let before = null;
-    if (mode === 'afterFirstChild') {
-      const children = Array.from(node.children).filter((child) => child !== usage.root && child !== resets?.root);
-      before = children[0]?.matches(SELECTORS.sidebarSections) ? children[0] : children[1] ?? null;
-    } else if (mode === 'prepend') {
-      before = Array.from(node.children).find((child) => child !== usage.root && child !== resets?.root) ?? null;
-    } else if (mode === 'before') {
+    if (mode === 'before') {
       before = node;
-
+    } else if (mode !== 'append') {
+      const children = Array.from(parent.children).filter((child) => child !== usage.root && child !== resets?.root);
+      let index = 0;
+      if (mode === 'after') index = children.indexOf(node) + 1;
+      if (mode === 'afterFirstChild' && !children[0]?.matches(SELECTORS.sidebarSections)) index = 1;
+      before = children[index] ?? null;
     }
     if (usage.root.parentElement === parent && usage.root.nextElementSibling === (resets?.root ?? before)
         && (!resets || resets.root.nextElementSibling === before)) return;
@@ -997,7 +1004,8 @@
       attributeFilter: [
         'aria-busy', 'aria-current', 'aria-hidden', 'aria-label', 'aria-pressed', 'aria-placeholder', 'class', 'placeholder',
         'data-app-action-sidebar-scroll', 'data-app-action-sidebar-section', 'data-app-shell-active-page', 'data-chatgpt-composer', 'data-placeholder',
-        'data-sidebar-collapsed', 'data-sidebar-destination', 'data-sidebar-navigation-root', 'data-slate-sidebar-content', 'hidden', 'inert', 'style',
+        'data-sidebar-collapsed', 'data-sidebar-destination', 'data-sidebar-navigation-root', 'data-sidebar-primary-navigation',
+        'data-slate-sidebar-content', 'hidden', 'inert', 'style',
       ],
     });
     tickTimer = setInterval(tick, TICK_MS);

@@ -160,13 +160,23 @@
   color: var(--cgut-ok);
 }
 
-.cgut-credits-row .cgut-row-top {
-  margin-bottom: 2px;
+.cgut-credits-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.cgut-credits-details {
+  display: grid;
+  gap: 2px;
 }
 
 .cgut-credits-value {
-  margin-left: auto;
-  color: var(--cgut-text);
+  color: var(--cgut-text-2);
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 

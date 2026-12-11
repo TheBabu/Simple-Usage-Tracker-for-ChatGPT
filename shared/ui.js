@@ -166,12 +166,12 @@
 
   function createCreditsRow() {
     const row = el('div', 'cgut-row cgut-credits-row');
-    const top = el('div', 'cgut-row-top');
+    const details = el('div', 'cgut-credits-details');
     const label = el('span', 'cgut-row-label', 'Credits');
-    const value = el('span', 'cgut-credits-value');
-    top.append(label, value);
     const sub = el('div', 'cgut-row-sub');
-    row.append(top, sub);
+    const value = el('span', 'cgut-credits-value');
+    details.append(label, sub);
+    row.append(details, value);
     return { row, value, sub };
   }
 
