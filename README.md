@@ -4,7 +4,7 @@ See your ChatGPT usage limits, credits and available manual resets without leavi
 
 <img width="1000" alt="ChatGPT showing 60% of the 5-hour limit and 9% of the weekly limit used in the sidebar" src="docs/screenshot-used.png" />
 <img width="1000" alt="ChatGPT showing 40% of the 5-hour limit and 91% of the weekly limit left in the sidebar" src="docs/screenshot-remaining.png" />
-<img width="415" alt="The extension's toolbar popup showing 38% of the 5-hour limit and 90% of the weekly limit left, with display options" src="docs/screenshot-popup.png" />
+<img width="418" alt="The extension's toolbar popup showing 28% of the 5-hour limit and 73% of the weekly limit left, with display options" src="docs/screenshot-popup-cropped.png" />
 
 - A usage bar in the message box while you're in Work or Codex mode: your 5-hour usage, an arrow marking
   your weekly usage, and when the 5-hour limit resets (you can turn it off under "Options" in the
