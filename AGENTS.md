@@ -23,6 +23,8 @@ Chrome 111. The only site it talks to is chatgpt.com.
 | `popup/` | The toolbar popup: usage, options (percentages as used or left, and the bar in the message box can be turned off), and a Debug section with the log and the last raw response. |
 | `release-notes/` | The Release Notes page. The notes themselves, written for users, are in `changelog.json`, which GitHub releases use too; `versions.js` compares versions for the page, the worker and the release script. |
 | `scripts/build.mjs` | Packs `dist/*.zip`. Validates script syntax and checks that the ZIP contains every file named in the manifest. Warns when the version has no release notes. |
+| `docs/` | Native-cropped README screenshots and generated 1280×800 Chrome Web Store carousel images under `docs/chrome-web-store/`. |
+| `scripts/screenshots.mjs` | Produces the store carousel from the current README screenshots using ImageMagick. |
 | `scripts/release-notes.mjs` | Writes the GitHub release notes from `release-notes/changelog.json`. |
 | `.github/workflows/release.yml` | Tests and a build on every PR. A new version on `main` gets a release with notes from `release-notes/changelog.json`. |
 
@@ -35,6 +37,7 @@ content scripts can't.
 Node 22 or newer.
 
 - `npm run build`: packs `dist/simple-tracker-for-chatgpt-v<version>.zip`.
+- `npm run screenshots`: regenerate the Chrome Web Store carousel images (requires ImageMagick on the developer machine, not in the extension). See the Screenshots section.
 - `npm test` checks manual Resets, composer and sidebar behavior, usage polling, and debug output.
 - By hand: `chrome://extensions` → Developer mode → Load unpacked → the repo root. After an edit,
   press Reload on the extension, then reload the chatgpt.com tab for content script changes.
@@ -97,6 +100,27 @@ ChatGPT's markup changes often, and none of it is a public API.
   (listed in the manifest the `/gpts` page loads) is the reference for its markup and animations.
 - **Signing in:** agent sandboxes usually can't sign in to ChatGPT. Mock `/api/auth/session` and
   `/backend-api/wham/usage` instead, and say what wasn't tested live.
+
+## Screenshots
+
+The maintainer wants the README and Chrome Web Store carousel to use the same captures, but
+with different sizing:
+
+- README: keep the actual cropped screenshot at its native aspect ratio. Crop the toolbar popup
+  to its window; remove the browser toolbar, surrounding page, and unintended outer border.
+  Do not stretch, upscale, or add black bars to the README asset.
+- Chrome Web Store carousel: **1280×800 opaque RGB PNGs**, centered on a pure black (`#000000`)
+  canvas. Use the full-width screenshot for each of the used/left views, with equal black bars
+  above and below; use the full-height popup, with black bars on either side. Scale uniformly to
+  fit the canvas, never crop, zoom in on the sidebar, stretch, add text, or use dark gray padding.
+- After changing a README screenshot, run `npm run screenshots`. It reads the three screenshot
+  paths from the README and generates the corresponding PNGs in `docs/chrome-web-store/`,
+  including when a screenshot asset is renamed to avoid GitHub's image cache. Commit the
+  generated carousel files alongside the source screenshot changes. Verify they are 1280×800
+  and inspect each for clean edges and centered black padding. Give the maintainer all three
+  store PNGs when asked for Chrome Web Store screenshots, not the README images.
+- If the README continues to show an old screenshot, use a new filename and update its README
+  image reference. Do not change the carousel filenames.
 
 ## Releases
 

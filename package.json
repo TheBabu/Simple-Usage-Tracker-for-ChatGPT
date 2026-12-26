@@ -4,7 +4,8 @@
   "description": "Chrome extension that shows ChatGPT's 5-hour, weekly and credit usage in the chat window.",
   "scripts": {
     "test": "node --test scripts/test-*.mjs",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "screenshots": "node scripts/screenshots.mjs"
   },
   "engines": {
     "node": ">=22"
